@@ -34,7 +34,8 @@ CREATE TABLE public.version_codes (
     updated_at timestamp without time zone DEFAULT timezone('utc'::text, now()),
     crawl_result smallint NOT NULL,
     apk_hash character varying(32),
-    created_at timestamp without time zone DEFAULT timezone('utc'::text, now())
+    created_at timestamp without time zone DEFAULT timezone('utc'::text, now()),
+    version_name VARCHAR NULL
 );
 
 
