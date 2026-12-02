@@ -330,6 +330,22 @@ def attribute_creatives(
             continue
         else:
             init_tld = init_tlds[0]
+        advertiser_domain_tlds = {
+            tld
+            for x in found_ad_infos
+            if x["advertiser_domain_tlds"] is not None
+            for tld in x["advertiser_domain_tlds"]
+        }
+        excluded_advertiser_tlds = set(found_ad_network_tlds)
+        excluded_advertiser_tlds.update(
+            tld for tld in (host_ad_network_tld, init_tld) if tld is not None
+        )
+        advertiser_domain_tlds.difference_update(excluded_advertiser_tlds)
+        advertiser_domain_tld = (
+            next(iter(advertiser_domain_tlds))
+            if len(advertiser_domain_tlds) == 1
+            else None
+        )
         adv_creatives.append(
             {
                 "mitm_uuid": row["mitm_uuid"],
@@ -337,6 +353,7 @@ def attribute_creatives(
                 "md5_hash": md5_hash,
                 "host_ad_network_tld": host_ad_network_tld,
                 "creative_initial_domain_tld": init_tld,
+                "advertiser_domain_tld": advertiser_domain_tld,
                 "click_url_ids": click_url_ids,
                 "adv_store_id": adv_store_id,
                 "advertiser_store_app_id": adv_store_app_id,
@@ -384,7 +401,11 @@ def get_domains(
     # For mapping we only want the mapped domains
     domains_df = domains_df[~domains_df["domain_id"].isna()].copy()
     domains_df["domain_id"] = domains_df["domain_id"].astype(int)
-    check_cols = ["creative_initial_domain_tld", "host_ad_network_tld"]
+    check_cols = [
+        "creative_initial_domain_tld",
+        "host_ad_network_tld",
+        "advertiser_domain_tld",
+    ]
     for col in check_cols:
         missing_ad_domains = creative_records_df[
             (~creative_records_df[col].isin(domains_df["domain_name"]))
@@ -474,24 +495,19 @@ def make_creative_records_df(
     creative_records_df = add_additional_domain_id_column(
         creative_records_df, domains_df
     )
-    creative_records_df = creative_records_df.merge(
-        domains_df.rename(columns={"domain_id": "creative_host_domain_id"}),
-        left_on="host_ad_network_tld",
-        right_on="domain_name",
-        how="left",
+    domain_id_map = domains_df.set_index("domain_name")["domain_id"]
+    creative_records_df["creative_host_domain_id"] = creative_records_df[
+        "host_ad_network_tld"
+    ].map(domain_id_map)
+    creative_records_df["creative_initial_domain_id"] = creative_records_df[
+        "creative_initial_domain_tld"
+    ].map(domain_id_map)
+    creative_records_df["mmp_domain_id"] = creative_records_df["mmp_tld"].map(
+        domain_id_map
     )
-    creative_records_df = creative_records_df.merge(
-        domains_df.rename(columns={"domain_id": "creative_initial_domain_id"}),
-        left_on="creative_initial_domain_tld",
-        right_on="domain_name",
-        how="left",
-    )
-    creative_records_df = creative_records_df.merge(
-        domains_df.rename(columns={"domain_id": "mmp_domain_id"}),
-        left_on="mmp_tld",
-        right_on="domain_name",
-        how="left",
-    )
+    creative_records_df["advertiser_domain_id"] = creative_records_df[
+        "advertiser_domain_tld"
+    ].map(domain_id_map)
     creative_records_df = creative_records_df[
         [
             "api_call_id",
@@ -589,8 +605,6 @@ def parse_store_id_mitm_log(
         return_rows=True,
     )
     assets_df = assets_df.rename(columns={"id": "creative_asset_id"})
-    # Future feature
-    adv_creatives_df["advertiser_domain_id"] = None
     creative_records_df = make_creative_records_df(adv_creatives_df, assets_df, pgdb)
     key_columns = ["api_call_id"]
     creative_records_df["updated_at"] = datetime.datetime.now(tz=datetime.UTC)

@@ -1,7 +1,13 @@
+import hashlib
 import unittest
 
+import pandas as pd
+
+from adscrawler.mitm_ad_parser import network_parsers
+from adscrawler.mitm_ad_parser.models import AdInfo
 from adscrawler.mitm_ad_parser.network_parsers import (
     extract_and_decode_urls,
+    get_advertiser_domain_tlds,
     strip_trailing_encoded_url_delimiters,
 )
 
@@ -122,6 +128,83 @@ class TestExtractAndDecodeUrls(unittest.TestCase):
 
         self.assertIn("https://middle.com?url=https%3A%2F%2Finner.com", urls)
         self.assertIn("https://inner.com", urls)
+
+
+class TestFilterAdvertiserClickUrls(unittest.TestCase):
+    def test_excludes_ad_network_mmp_and_app_store_urls(self) -> None:
+        click_urls = [
+            "https://ads.example-ad.com/click",
+            "https://measure.example-mmp.com/redirect",
+            "https://play.google.com/store/apps/details?id=com.example.app",
+            "https://shop.example.com/landing",
+        ]
+
+        advertiser_tlds = get_advertiser_domain_tlds(
+            click_urls,
+            {"example-ad.com"},
+            {"example-mmp.com"},
+        )
+
+        self.assertEqual(advertiser_tlds, ["example.com"])
+
+
+def test_parse_text_for_adinfo_filters_ad_network_and_mmp_click_urls(
+    monkeypatch,
+) -> None:
+    click_urls = [
+        "https://track.adnetwork.com/click",
+        "https://track.measurement.com/redirect",
+        "https://shop.example.com/landing",
+    ]
+    stored_urls = []
+    queried_hashes = []
+    monkeypatch.setattr(
+        network_parsers, "extract_and_decode_urls", lambda _: ["https://adnetwork.com"]
+    )
+    monkeypatch.setattr(network_parsers, "query_api_call_id_for_uuid", lambda *_: 5)
+    monkeypatch.setattr(
+        network_parsers, "check_click_urls", lambda *_: click_urls
+    )
+    monkeypatch.setattr(
+        network_parsers,
+        "store_found_urls_in_db",
+        lambda urls, *_: stored_urls.extend(urls),
+    )
+    monkeypatch.setattr(
+        network_parsers,
+        "parse_urls_for_known_parts",
+        lambda *_: AdInfo(
+            adv_store_id=None,
+            found_ad_network_tlds=["adnetwork.com"],
+        ),
+    )
+    monkeypatch.setattr(
+        network_parsers,
+        "get_all_mmp_tlds_set",
+        lambda *_: {"measurement.com"},
+    )
+
+    def query_urls_by_hashes(hashes, _pgdb):
+        queried_hashes.extend(hashes)
+        return pd.DataFrame([{"id": 17}, {"id": 18}, {"id": 19}])
+
+    monkeypatch.setattr(network_parsers, "query_urls_by_hashes", query_urls_by_hashes)
+
+    ad_info, error_msg = network_parsers.parse_text_for_adinfo(
+        text="ad response",
+        pub_store_id="publisher",
+        run_id=1,
+        mitm_uuid="request-uuid",
+        pgdb=object(),
+    )
+
+    assert error_msg is None
+    assert set(stored_urls) == {"https://adnetwork.com", *click_urls}
+    assert queried_hashes == [
+        hashlib.md5(url.encode()).hexdigest() for url in click_urls
+    ]
+    assert ad_info.click_url_ids == [17, 18, 19]
+    assert ad_info.advertiser_domain_tlds == ["example.com"]
 
 
 if __name__ == "__main__":

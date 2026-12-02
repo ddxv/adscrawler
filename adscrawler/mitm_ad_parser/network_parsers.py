@@ -360,6 +360,31 @@ def adv_id_from_play_url(url: str) -> str | None:
     return adv_store_id
 
 
+def get_advertiser_domain_tlds(
+    click_urls: list[str],
+    ad_network_tlds: set[str],
+    mmp_tlds: set[str],
+) -> list[str]:
+    """Get destination domains outside known ad-network and MMP domains."""
+    excluded_tlds = ad_network_tlds | mmp_tlds
+    advertiser_tlds = set()
+    for url in click_urls:
+        parsed_url = urllib.parse.urlparse(url)
+        if parsed_url.scheme.lower() not in {"http", "https"}:
+            continue
+        if parsed_url.hostname in {
+            "play.google.com",
+            "apps.apple.com",
+            "itunes.apple.com",
+        }:
+            continue
+        tld = get_tld(url)
+        if not tld or tld in excluded_tlds:
+            continue
+        advertiser_tlds.add(tld)
+    return sorted(advertiser_tlds)
+
+
 def check_and_upsert_new_domains(
     domains_df: pd.DataFrame,
     urls_df: pd.DataFrame,
@@ -976,12 +1001,20 @@ def parse_text_for_adinfo(
         error_msg = "No URLs found"
         logger.debug(f"{log_info} {error_msg}")
     if click_urls and len(click_urls) > 0:
+        advertiser_domain_tlds = get_advertiser_domain_tlds(
+            click_urls,
+            set(ad_info.found_ad_network_tlds or []),
+            get_all_mmp_tlds_set(pgdb),
+        )
+        ad_info.advertiser_domain_tlds = advertiser_domain_tlds or None
         logger.info(f"{log_info} append clicks start")
-        click_url_hashes = [hashlib.md5(url.encode()).hexdigest() for url in click_urls]
+        click_url_hashes = [
+            hashlib.md5(url.encode()).hexdigest() for url in click_urls
+        ]
         cdf = query_urls_by_hashes(click_url_hashes, pgdb)
         if not cdf.empty:
             ad_info.click_url_ids = cdf["id"].tolist()
-        else:
+        elif click_urls:
             logger.error(f"{log_info} Click URLs found but no URL IDs in DB")
         logger.info(f"{log_info} append clicks end")
     logger.info(f"{log_info} end")
