@@ -1410,6 +1410,7 @@ def calculate_derived_metrics(
         on="store_app",
         suffixes=("", "_historical"),
     )
+    logger.info("Historical merge, memory intensive step done")
     cohorts = cohorts[cohorts["week_start"] >= cohorts["week_start_historical"]]
     cohorts["weeks_passed"] = (
         (cohorts["week_start"] - cohorts["week_start_historical"]).dt.days / 7
@@ -1478,6 +1479,7 @@ def calculate_derived_metrics(
 def calculate_revenue_cols(
     pgdb: PostgresEngine, global_df: pd.DataFrame
 ) -> pd.DataFrame:
+    logger.info("Calculating revenue columns")
     global_df["wau_tier1"] = global_df["weekly_active_users"] * global_df["tier1_pct"]
     global_df["wau_tier2"] = global_df["weekly_active_users"] * global_df["tier2_pct"]
     global_df["wau_tier3"] = global_df["weekly_active_users"] * global_df["tier3_pct"]
