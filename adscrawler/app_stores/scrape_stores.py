@@ -628,8 +628,7 @@ def refresh_developer_names(
                 )
             except Exception:
                 logger.exception(
-                    "Failed to refresh developer name for "
-                    "store=%s developer_id=%s",
+                    "Failed to refresh developer name for store=%s developer_id=%s",
                     store,
                     row.developer_id,
                 )
@@ -992,8 +991,13 @@ def process_live_app_details(
     pgdb: PostgresEngine,
     process_icon: bool,
 ) -> None:
-    if store == 1:
-        results_df["additional_html_crawl_result"] = 0
+    if store == 1 and "additional_html_crawl_result" not in results_df.columns:
+        if "additional_html_scraped_at" in results_df.columns:
+            results_df["additional_html_crawl_result"] = (
+                results_df["additional_html_scraped_at"].notna().astype(int)
+            )
+        else:
+            results_df["additional_html_crawl_result"] = 0
     for (crawl_result, additional_html_crawl_result), apps_df in results_df.groupby(
         ["crawl_result", "additional_html_crawl_result"]
     ):
