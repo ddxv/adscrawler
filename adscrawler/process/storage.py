@@ -660,6 +660,18 @@ def get_s3_dirs_by_prefix(bucket: str, prefix: str) -> list[str]:
     return all_dirs
 
 
+def list_s3_objects_with_metadata(
+    bucket: str, prefix: str, s3_client: str = "s3"
+) -> list[dict]:
+    """Return all S3 objects under prefix with their Key, Size and LastModified."""
+    s3 = get_s3_client(s3_client)
+    paginator = s3.get_paginator("list_objects_v2")
+    objects = []
+    for page in paginator.paginate(Bucket=bucket, Prefix=prefix):
+        objects.extend(page.get("Contents", []))
+    return objects
+
+
 def get_parquet_paths_by_prefix(bucket: str, prefix: str) -> list[str]:
 
     s3 = get_s3_client()

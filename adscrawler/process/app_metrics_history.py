@@ -36,6 +36,7 @@ from adscrawler.process.storage import (
     get_duckdb_connection,
     get_parquet_paths_by_prefix,
     get_s3_client,
+    list_s3_objects_with_metadata,
 )
 
 logger = get_logger(__name__, "scrape_stores")
@@ -101,6 +102,8 @@ GLOBAL_FINAL_COLS = [
     "four_star",
     "five_star",
 ]
+
+STALE_METRICS_STAGING_DAYS = 7
 
 
 def check_for_duplicates(df: pd.DataFrame, key_columns: list[str]) -> None:
@@ -1023,11 +1026,45 @@ def _stream_metrics(entries: list[dict], name: str, week: datetime.date):
             yield buffer.getvalue().decode("utf-8")
 
 
+def cleanup_stale_metrics_staging(
+    max_age_days: int = STALE_METRICS_STAGING_DAYS,
+) -> None:
+    """Delete staging runs whose newest object is older than max_age_days."""
+    bucket = CONFIG["s3"]["bucket"]
+    prefix = f"{TMP_APP_HASH_BUCKET_WEEKLY_METRICS}/"
+    cutoff = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(
+        days=max_age_days
+    )
+    run_latest: dict[str, datetime.datetime] = {}
+    for obj in list_s3_objects_with_metadata(bucket, prefix):
+        key = obj["Key"]
+        run_prefix = key[len(prefix) :].split("/", 1)[0]
+        if not run_prefix.startswith("run="):
+            continue
+        run_id = run_prefix[len("run=") :]
+        if not re.fullmatch(r"[0-9a-f]{32}", run_id):
+            continue
+        last_modified = obj["LastModified"]
+        if run_id not in run_latest or last_modified > run_latest[run_id]:
+            run_latest[run_id] = last_modified
+    stale_runs = [run_id for run_id, latest in run_latest.items() if latest < cutoff]
+    if not stale_runs:
+        logger.info("No stale metrics staging runs to delete")
+        return
+    logger.info(f"Deleting {len(stale_runs)} stale metrics staging runs")
+    for run_id in stale_runs:
+        delete_s3_objects_by_prefix(bucket=bucket, prefix=f"{prefix}run={run_id}/")
+
+
 def run_app_metrics_pipeline(pgdb: PostgresEngine) -> None:
     """Stage both stores before publishing; schedule only one run at a time."""
     run_id = uuid.uuid4().hex
     end_date = datetime.date.today()
     logger.info("Starting metrics staging run %s for %s", run_id, end_date)
+    try:
+        cleanup_stale_metrics_staging()
+    except Exception:
+        logger.exception("Stale metrics staging cleanup failed")
     for store in (1, 2):
         delete_and_aggregate_s3_agg(store, pgdb, run_id, end_date)
     publish_app_metrics_history(pgdb, run_id, end_date)

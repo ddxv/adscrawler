@@ -10,6 +10,7 @@ from adscrawler.dbcon.connection import get_db_connection
 from adscrawler.dbcon.queries import upsert_df
 from adscrawler.process.storage import (
     get_s3_client,
+    list_s3_objects_with_metadata,
 )
 
 logger = get_logger(__name__)
@@ -18,31 +19,14 @@ logger = get_logger(__name__)
 def get_s3_apk_paths(
     s3_client: str, bucket: str, prefix: str, my_cutoff_date: str
 ) -> pd.DataFrame:
-    s3 = get_s3_client(s3_client)
-    continuation_token = None
-    rows = []
-    while True:
-        params = {
-            "Bucket": bucket,
-            "Prefix": prefix,
-            "MaxKeys": 1000,
+    rows = [
+        {
+            "s3_key": f"s3://{bucket}/{obj['Key']}",
+            "size_bytes": obj["Size"],
+            "last_modified": obj["LastModified"],
         }
-        if continuation_token:
-            params["ContinuationToken"] = continuation_token
-        response = s3.list_objects_v2(**params)
-        if "Contents" in response:
-            rows += [
-                {
-                    "s3_key": f"s3://{bucket}/{obj['Key']}",
-                    "size_bytes": obj["Size"],
-                    "last_modified": obj["LastModified"],
-                }
-                for obj in response["Contents"]
-            ]
-        if "NextContinuationToken" in response:
-            continuation_token = response["NextContinuationToken"]
-        else:
-            break
+        for obj in list_s3_objects_with_metadata(bucket, prefix, s3_client=s3_client)
+    ]
     sdf = pd.DataFrame(rows, columns=["s3_key", "size_bytes", "last_modified"])
     sdf["file_path"] = sdf["s3_key"].str.split("/").str[-1]
     sdf["versionstr"] = sdf["s3_key"].str.split("/").str[-2]

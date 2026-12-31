@@ -369,6 +369,7 @@ def test_stage_manifest_last_and_pipeline_does_not_publish_after_failure():
     assert list(s3.objects)[-1].endswith("manifest.json")
     assert json.loads(list(s3.objects.values())[-1])["tables"]["global"] == {}
     with (
+        patch.object(metrics, "cleanup_stale_metrics_staging") as cleanup,
         patch.object(
             metrics, "delete_and_aggregate_s3_agg", side_effect=ValueError("failed")
         ),
@@ -376,4 +377,46 @@ def test_stage_manifest_last_and_pipeline_does_not_publish_after_failure():
     ):
         with pytest.raises(ValueError, match="failed"):
             metrics.run_app_metrics_pipeline(FakeDB())
+        cleanup.assert_called_once_with()
         publish.assert_not_called()
+
+
+def test_cleanup_stale_metrics_staging_deletes_only_old_runs():
+    now = datetime.datetime.now(datetime.timezone.utc)
+    old_run = "a" * 32
+    new_run = "b" * 32
+    prefix = f"{metrics.TMP_APP_HASH_BUCKET_WEEKLY_METRICS}/"
+    objects = {
+        f"{prefix}run={old_run}/store=1/manifest.json": now - datetime.timedelta(days=8),
+        f"{prefix}run={old_run}/store=2/manifest.json": now - datetime.timedelta(days=8),
+        f"{prefix}run={new_run}/store=1/manifest.json": now - datetime.timedelta(days=1),
+        f"{prefix}run=not-a-run-id/manifest.json": now - datetime.timedelta(days=30),
+    }
+
+    class TimedS3:
+        def __init__(self):
+            self.deleted = []
+
+        def get_paginator(self, operation):
+            assert operation == "list_objects_v2"
+            return self
+
+        def paginate(self, Bucket, Prefix):
+            yield {
+                "Contents": [
+                    {"Key": key, "LastModified": modified}
+                    for key, modified in objects.items()
+                    if key.startswith(Prefix)
+                ]
+            }
+
+        def delete_objects(self, Bucket, Delete):
+            self.deleted.extend(obj["Key"] for obj in Delete["Objects"])
+            return {}
+
+    s3 = TimedS3()
+    with patch("adscrawler.process.storage.get_s3_client", return_value=s3):
+        metrics.cleanup_stale_metrics_staging()
+    assert sorted(s3.deleted) == sorted(
+        key for key in objects if f"run={old_run}/" in key
+    )
