@@ -76,13 +76,16 @@ def delete_s3_apks(bucket: str, apk_keys: list[str]) -> None:
 
 def delete_copied_apks(tdf: pd.DataFrame, ldf: pd.DataFrame) -> None:
     ldf["store_id_count"] = ldf.groupby("store_id")["store_id"].transform("count")
-    duplicated_ldf = (
+    stale_cutoff = pd.Timestamp.now(tz="UTC") - pd.DateOffset(months=12)
+    dupes = (
         ldf[ldf["store_id_count"] > 1]
-        .sort_values(["store_id", "last_modified"], ascending=False)
+        .sort_values("last_modified", ascending=False)
         .drop_duplicates(subset=["store_id"], keep="first")
     )
+    stale = ldf[ldf["last_modified"] < stale_cutoff]
+    stale_ldf = pd.concat([dupes, stale]).drop_duplicates(subset=["s3_key"])
     dupes_copied_to_thirdgate = pd.merge(
-        duplicated_ldf[["store_id", "versionstr", "s3_key"]],
+        stale_ldf[["store_id", "versionstr", "s3_key"]],
         tdf[["store_id", "versionstr"]],
         on=["store_id", "versionstr"],
         how="inner",
