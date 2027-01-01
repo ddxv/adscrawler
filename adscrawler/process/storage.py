@@ -20,6 +20,7 @@ from adscrawler.config import (
     CREATIVE_RAW_DIR,
     IPAS_INCOMING_DIR,
     MITM_DIR,
+    SCREENCAP_DIR,
     TMP_DIR,
     XAPKS_INCOMING_DIR,
     get_logger,
@@ -243,6 +244,50 @@ def upload_mitm_log_to_s3(
     else:
         logger.error(f"Failed to upload {store_id} mitm log to S3")
     move_to_processed(store_id, run_id)
+
+
+def upload_screencaps_to_s3(
+    store: int,
+    store_id: str,
+    version_str: str,
+    run_id: int,
+) -> None:
+    """Upload any local screencaps for this app run to s3 and remove them."""
+    if store == 1:
+        prefix = f"screencaps/android/{store_id}/{version_str}/{run_id}"
+    elif store == 2:
+        prefix = f"screencaps/ios/{store_id}/{version_str}/{run_id}"
+    else:
+        raise ValueError(f"Invalid store: {store}")
+    screencap_files = sorted(SCREENCAP_DIR.glob(f"screencap_{store_id}_*.png"))
+    if not screencap_files:
+        logger.info(f"No screencaps found for {store_id=} {run_id=}")
+        return
+    s3_client = get_s3_client()
+    for file_path in screencap_files:
+        phase = file_path.stem.replace(f"screencap_{store_id}_", "")
+        s3_key = f"{prefix}/{phase}.png"
+        metadata = {
+            "store_id": store_id,
+            "version_code": version_str,
+            "run_id": str(run_id),
+            "phase": phase,
+        }
+        try:
+            response = s3_client.put_object(
+                Bucket=CONFIG["s3"]["bucket"],
+                Key=s3_key,
+                Body=file_path.read_bytes(),
+                Metadata=metadata,
+            )
+        except Exception:
+            logger.exception(f"Failed to upload screencap {s3_key}")
+            continue
+        if response["ResponseMetadata"]["HTTPStatusCode"] == 200:
+            logger.info(f"Uploaded screencap {s3_key}")
+            file_path.unlink(missing_ok=True)
+        else:
+            logger.error(f"Failed to upload screencap {s3_key}")
 
 
 def move_to_processed(store_id: str, run_id: int) -> None:

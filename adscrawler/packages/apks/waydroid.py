@@ -10,6 +10,7 @@ import pandas as pd
 from adscrawler.config import (
     MITM_DIR,
     PACKAGE_DIR,
+    SCREENCAP_DIR,
     WAYDROID_INTERNAL_EMULATED_DIR,
     WAYDROID_MEDIA_DIR,
     XAPKS_TMP_UNZIP_DIR,
@@ -45,6 +46,7 @@ from adscrawler.packages.utils import (
 from adscrawler.process.storage import (
     download_app_to_local,
     upload_mitm_log_to_s3,
+    upload_screencaps_to_s3,
 )
 
 logger = get_logger(__name__, "waydroid")
@@ -72,6 +74,8 @@ def run_app(
     logger.info(f"{function_info} clearing mitmdump")
     mitm_script = pathlib.Path(PACKAGE_DIR, "adscrawler/packages/apks/mitm_start.sh")
     os.system(f"{mitm_script.as_posix()} -d")
+    for stale_screencap in SCREENCAP_DIR.glob(f"screencap_{store_id}_*.png"):
+        stale_screencap.unlink(missing_ok=True)
     mdf = pd.DataFrame()
     try:
         launch_and_track_app(
@@ -132,8 +136,8 @@ def run_app(
         return_rows=True,
     )
 
+    run_id = run_df["id"].to_numpy()[0]
     if not mdf.empty:
-        run_id = run_df["id"].to_numpy()[0]
         record_mitm_to_db(
             run_id=run_id,
             run_name=run_name,
@@ -146,6 +150,12 @@ def run_app(
             version_str=version_str,
             run_id=run_id,
         )
+    upload_screencaps_to_s3(
+        store=1,
+        store_id=store_id,
+        version_str=version_str,
+        run_id=run_id,
+    )
 
 
 def manual_reprocess_mitm(
@@ -747,6 +757,46 @@ def prep_xapk_splits(store_id: str, xapk_path: pathlib.Path) -> list[str]:
 #     return version_str, version_code_id
 
 
+def capture_screencap(store_id: str, phase: str) -> None:
+    function_info = f"waydroid {store_id=} screencap {phase=}"
+    remote_name = f"screencap_{store_id}_{phase}.png"
+    remote_path = f"/sdcard/{remote_name}"
+    host_path = pathlib.Path(WAYDROID_MEDIA_DIR, "0", remote_name)
+    local_path = pathlib.Path(SCREENCAP_DIR, remote_name)
+    try:
+        subprocess.run(
+            ["sudo", "waydroid", "shell", "screencap", "-p", remote_path],
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=30,
+        )
+        subprocess.run(
+            ["sudo", "cp", host_path.as_posix(), local_path.as_posix()],
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=30,
+        )
+        subprocess.run(
+            ["sudo", "chown", f"{os.getuid()}:{os.getgid()}", local_path.as_posix()],
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=30,
+        )
+        subprocess.run(
+            ["sudo", "rm", "-f", host_path.as_posix()],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=30,
+        )
+        logger.info(f"{function_info} saved to {local_path.as_posix()}")
+    except Exception:
+        logger.exception(f"{function_info} failed")
+
+
 def launch_and_track_app(
     store_id: str,
     apk_path: pathlib.Path,
@@ -772,7 +822,13 @@ def launch_and_track_app(
     try:
         launch_app(store_id)
         logger.info(f"{function_info} waiting for {timeout} seconds")
-        time.sleep(timeout)
+        start_capture_delay = min(10, timeout // 4)
+        end_capture_delay = max(start_capture_delay + 1, timeout - 5)
+        time.sleep(start_capture_delay)
+        capture_screencap(store_id, "start")
+        time.sleep(max(0, end_capture_delay - start_capture_delay))
+        capture_screencap(store_id, "end")
+        time.sleep(max(0, timeout - end_capture_delay))
     finally:
         logger.info(f"{function_info} stopping app and mitmdump")
         try:

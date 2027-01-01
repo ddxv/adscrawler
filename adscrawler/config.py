@@ -23,6 +23,7 @@ GEO_DATA_DIR = pathlib.Path(CONFIG_DIR, pathlib.Path("geo-data"))
 
 # Temp download dirs
 MITM_DIR = pathlib.Path(CONFIG_DIR, pathlib.Path("mitmlogs"))
+SCREENCAP_DIR = pathlib.Path(CONFIG_DIR, pathlib.Path("screencaps"))
 CREATIVES_DIR = pathlib.Path(CONFIG_DIR, pathlib.Path("creatives"))
 CREATIVE_THUMBS_DIR = pathlib.Path(CREATIVES_DIR, pathlib.Path("thumbs"))
 CREATIVE_RAW_DIR = pathlib.Path(CREATIVES_DIR, pathlib.Path("raw"))
@@ -85,6 +86,7 @@ def check_dirs() -> None:
         INCOMING_DIR,
         APKS_DIR,
         MITM_DIR,
+        SCREENCAP_DIR,
         APK_TMP_PARTIALS_DIR,
         APK_TMP_UNZIPPED_DIR,
         XAPKS_TMP_UNZIP_DIR,
