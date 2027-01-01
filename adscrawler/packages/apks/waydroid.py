@@ -765,7 +765,15 @@ def capture_screencap(store_id: str, phase: str) -> None:
     local_path = pathlib.Path(SCREENCAP_DIR, remote_name)
     try:
         subprocess.run(
-            ["sudo", "waydroid", "shell", "screencap", "-p", remote_path],
+            [
+                "sudo",
+                "waydroid",
+                "shell",
+                "--",
+                "sh",
+                "-c",
+                f"screencap -p {remote_path}",
+            ],
             capture_output=True,
             text=True,
             check=True,
